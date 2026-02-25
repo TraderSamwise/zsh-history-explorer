@@ -43,7 +43,7 @@ mkdir -p ~/.zsh/plugins/history-explorer
 2. Download the plugin:
 ```bash
 curl -o ~/.zsh/plugins/history-explorer/history-explorer.plugin.zsh \
-  https://raw.githubusercontent.com/YOUR_USERNAME/zsh-history-explorer/main/history-explorer.plugin.zsh
+  https://raw.githubusercontent.com/TraderSamwise/zsh-history-explorer/master/history-explorer.plugin.zsh
 ```
 
 3. Add to your `~/.zshrc`:
@@ -62,10 +62,16 @@ setopt EXTENDED_HISTORY
 source ~/.zshrc
 ```
 
+### Quick Install (Recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TraderSamwise/zsh-history-explorer/master/install.sh | bash
+```
+
 ### Oh-My-Zsh Installation
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/zsh-history-explorer \
+git clone https://github.com/TraderSamwise/zsh-history-explorer \
   ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/history-explorer
 ```
 
