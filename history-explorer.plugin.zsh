@@ -7,23 +7,25 @@
 : ${HISTEXPLORER_TIMESTAMPS:=1}
 : ${HISTEXPLORER_KEYBIND:='^E'}
 
+# Terminal escape codes
+_HISTEXPLORER_BOLD="\033[1m"
+_HISTEXPLORER_REVERSE="\033[7m"
+_HISTEXPLORER_RESET="\033[0m"
+_HISTEXPLORER_CLEAR_LINE="\033[2K"
+_HISTEXPLORER_CURSOR_UP="\033[1A"
+
 # Format timestamp for display
 _histexplorer_format_timestamp() {
   local timestamp="$1"
   date -r "$timestamp" "+%H:%M:%S" 2>/dev/null || echo "??:??:??"
 }
 
-# Parse history and find context around a command
-_histexplorer_find_context() {
-  local search_cmd="$1"
-  local context="${2:-$HISTEXPLORER_CONTEXT}"
+# Parse entire history into arrays
+_histexplorer_load_history() {
+  # Clear any previous state
+  _histexplorer_all_timestamps=()
+  _histexplorer_all_commands=()
 
-  # Arrays to store parsed history
-  local -a hist_timestamps
-  local -a hist_commands
-  local target_idx=0
-
-  # Parse the history file
   local idx=0
   local timestamp command
 
@@ -43,60 +45,157 @@ _histexplorer_find_context() {
       command="${match[2]}"
       ((idx++))
 
-      hist_timestamps+=("$timestamp")
-      hist_commands+=("$command")
-
-      # Check if this is our target command
-      if [[ "$command" == "$search_cmd" ]]; then
-        target_idx=$idx
-      fi
+      _histexplorer_all_timestamps+=("$timestamp")
+      _histexplorer_all_commands+=("$command")
     fi
   done < ~/.zsh_history
 
   # Restore LC_ALL
   export LC_ALL="$old_lc_all"
 
-  # If we didn't find exact match, use the last entry
-  if [[ $target_idx -eq 0 ]]; then
-    target_idx=$idx
-  fi
+  _histexplorer_total_count=$idx
+}
 
-  # Calculate range
-  local start_idx=$((target_idx - context))
-  local end_idx=$((target_idx + context))
+# Find the index of a command in history
+_histexplorer_find_command() {
+  local search_cmd="$1"
+  local target_idx=0
 
-  [[ $start_idx -lt 1 ]] && start_idx=1
-  [[ $end_idx -gt $idx ]] && end_idx=$idx
-
-  # Build output array
-  local -a context_lines
-  local offset line_text
-
-  for i in {$start_idx..$end_idx}; do
-    offset=$((i - target_idx))
-
-    if [[ $HISTEXPLORER_TIMESTAMPS -eq 1 ]]; then
-      local ts=$(_histexplorer_format_timestamp "${hist_timestamps[$i]}")
-      printf -v line_text "  [%+3d]  %s  %s" "$offset" "$ts" "${hist_commands[$i]}"
-    else
-      printf -v line_text "  [%+3d]  %s" "$offset" "${hist_commands[$i]}"
+  # Search backwards (most recent first)
+  for i in {$_histexplorer_total_count..1}; do
+    if [[ "${_histexplorer_all_commands[$i]}" == "$search_cmd" ]]; then
+      target_idx=$i
+      break
     fi
-
-    if [[ $i -eq $target_idx ]]; then
-      line_text="$line_text  ← Current"
-    fi
-
-    context_lines+=("$line_text")
   done
 
-  # Store for later use
-  _histexplorer_context_commands=("${hist_commands[@]}")
-  _histexplorer_target_idx=$target_idx
-  _histexplorer_start_idx=$start_idx
-  _histexplorer_end_idx=$end_idx
+  # If not found, use last entry
+  if [[ $target_idx -eq 0 ]]; then
+    target_idx=$_histexplorer_total_count
+  fi
 
-  # Print output
-  printf "%s\n" "${context_lines[@]}"
+  echo $target_idx
+}
+
+# Render the visible window with highlighting
+_histexplorer_render_ui() {
+  local current_idx="$1"
+  local window_start="$2"
+  local window_size="$3"
+
+  # Clear previous output
+  echo -en "${_HISTEXPLORER_CLEAR_LINE}\r"
+
+  # Calculate window end
+  local window_end=$((window_start + window_size - 1))
+  [[ $window_end -gt $_histexplorer_total_count ]] && window_end=$_histexplorer_total_count
+
+  # Render header
+  echo "═══ History Context Explorer ═══"
+  echo "Use ↑/↓ arrows to navigate, Enter to select, ESC to cancel"
+  echo ""
+
+  # Render visible lines
+  for i in {$window_start..$window_end}; do
+    local offset=$((i - _histexplorer_original_idx))
+    local ts=""
+    local line_text=""
+
+    if [[ $HISTEXPLORER_TIMESTAMPS -eq 1 ]]; then
+      ts=$(_histexplorer_format_timestamp "${_histexplorer_all_timestamps[$i]}")
+      printf -v line_text "  [%+3d]  %s  %s" "$offset" "$ts" "${_histexplorer_all_commands[$i]}"
+    else
+      printf -v line_text "  [%+3d]  %s" "$offset" "${_histexplorer_all_commands[$i]}"
+    fi
+
+    # Highlight current line
+    if [[ $i -eq $current_idx ]]; then
+      echo -en "${_HISTEXPLORER_REVERSE}${_HISTEXPLORER_BOLD}${line_text}${_HISTEXPLORER_RESET}\n"
+    else
+      echo "$line_text"
+    fi
+  done
+
+  echo ""
+  echo "Position: $current_idx / $_histexplorer_total_count"
+}
+
+# Interactive selection loop
+_histexplorer_interactive_select() {
+  local initial_idx="$1"
+  local current_idx=$initial_idx
+  local window_size=$((HISTEXPLORER_CONTEXT * 2 + 1))
+
+  # Calculate initial window start (center on current)
+  local window_start=$((current_idx - HISTEXPLORER_CONTEXT))
+  [[ $window_start -lt 1 ]] && window_start=1
+
+  # Store original position
+  _histexplorer_original_idx=$initial_idx
+
+  # Initial render
+  _histexplorer_render_ui "$current_idx" "$window_start" "$window_size"
+
+  # Interactive loop
+  local key
+  local selected_command=""
+
+  while true; do
+    # Read a single key
+    read -k1 key
+
+    # Handle escape sequences (arrow keys)
+    if [[ "$key" == $'\e' ]]; then
+      # Might be escape key alone or start of escape sequence
+      read -t 0.01 -k1 key2
+      if [[ $? -eq 0 && "$key2" == "[" ]]; then
+        # It's an escape sequence
+        read -k1 key3
+        if [[ "$key3" == "A" ]]; then
+          # Up arrow
+          if [[ $current_idx -gt 1 ]]; then
+            ((current_idx--))
+
+            # Scroll window up if cursor reaches top
+            if [[ $current_idx -lt $window_start ]]; then
+              ((window_start--))
+            fi
+          fi
+        elif [[ "$key3" == "B" ]]; then
+          # Down arrow
+          if [[ $current_idx -lt $_histexplorer_total_count ]]; then
+            ((current_idx++))
+
+            # Scroll window down if cursor reaches bottom
+            local window_end=$((window_start + window_size - 1))
+            if [[ $current_idx -gt $window_end ]]; then
+              ((window_start++))
+            fi
+          fi
+        fi
+
+        # Clear screen and re-render
+        local lines_to_clear=$((window_size + 5))
+        for ((i=0; i<$lines_to_clear; i++)); do
+          echo -en "${_HISTEXPLORER_CURSOR_UP}${_HISTEXPLORER_CLEAR_LINE}"
+        done
+        echo -en "\r"
+
+        _histexplorer_render_ui "$current_idx" "$window_start" "$window_size"
+      else
+        # Just ESC key - cancel
+        return 1
+      fi
+    elif [[ "$key" == $'\n' ]]; then
+      # Enter key - select current
+      selected_command="${_histexplorer_all_commands[$current_idx]}"
+      echo "$selected_command"
+      return 0
+    elif [[ "$key" == "q" ]]; then
+      # q key - cancel
+      return 1
+    fi
+  done
 }
 
 # Main widget function
@@ -117,68 +216,34 @@ _history_explorer_widget() {
     return 0
   fi
 
-  # Clear screen and show header
+  # Load all history
+  _histexplorer_load_history
+
+  if [[ $_histexplorer_total_count -eq 0 ]]; then
+    zle -M "No history found"
+    return 0
+  fi
+
+  # Find the command
+  local target_idx=$(_histexplorer_find_command "$search_cmd")
+
+  # Clear screen and enter interactive mode
   echo "\n"
-  echo "═══ History Context Explorer ═══"
-  echo "Showing commands around: $search_cmd"
-  echo ""
 
-  # Get and display context
-  _histexplorer_find_context "$search_cmd"
+  # Run interactive selection
+  local selected_command
+  selected_command=$(_histexplorer_interactive_select "$target_idx")
+  local exit_code=$?
 
-  echo ""
-  echo "Select command (enter offset like -2, +3, or 0) or press Esc/q to cancel:"
-
-  # Read user input
-  local selection
-  read -r selection
-
-  if [[ -z "$selection" ]] || [[ "$selection" == "q" ]] || [[ "$selection" == $'\e' ]]; then
-    # Cancel - restore original
+  if [[ $exit_code -eq 0 && -n "$selected_command" ]]; then
+    # User selected a command
+    BUFFER="$selected_command"
+    CURSOR=$#BUFFER
+  else
+    # User cancelled
     BUFFER="$original_buffer"
     CURSOR="$original_cursor"
-    zle reset-prompt
-    return 0
   fi
-
-  # Validate selection is a number
-  if [[ ! "$selection" =~ ^[+-]?[0-9]+$ ]]; then
-    echo "Invalid selection. Press Enter to continue..."
-    read -k1
-    BUFFER="$original_buffer"
-    CURSOR="$original_cursor"
-    zle reset-prompt
-    return 0
-  fi
-
-  # Calculate the target index
-  local selected_idx=$((_histexplorer_target_idx + selection))
-
-  # Check bounds
-  if [[ $selected_idx -lt 1 ]] || [[ $selected_idx -gt ${#_histexplorer_context_commands[@]} ]]; then
-    echo "Selection out of range. Press Enter to continue..."
-    read -k1
-    BUFFER="$original_buffer"
-    CURSOR="$original_cursor"
-    zle reset-prompt
-    return 0
-  fi
-
-  # Get the selected command
-  local selected_command="${_histexplorer_context_commands[$selected_idx]}"
-
-  if [[ -z "$selected_command" ]]; then
-    echo "Could not find command at offset $selection. Press Enter to continue..."
-    read -k1
-    BUFFER="$original_buffer"
-    CURSOR="$original_cursor"
-    zle reset-prompt
-    return 0
-  fi
-
-  # Put selected command in buffer
-  BUFFER="$selected_command"
-  CURSOR=$#BUFFER
 
   zle reset-prompt
 }

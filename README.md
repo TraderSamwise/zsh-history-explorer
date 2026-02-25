@@ -21,7 +21,9 @@ Ever found a command in your history and thought "What did I run right before th
 ## Features
 
 - 🕐 **Temporal Context**: See commands before and after any history entry
-- ⌨️  **Simple Keybinding**: Press `Ctrl+E` to explore
+- ⌨️  **Interactive Navigation**: Use arrow keys to navigate, Enter to select
+- 🎯 **Visual Highlighting**: Current selection is highlighted
+- 📜 **Scrolling Window**: Navigate beyond visible history with automatic scrolling
 - 📅 **Timestamps**: Shows when each command was run
 - 🚀 **Zero Dependencies**: Pure zsh, no external tools needed
 - 🔧 **Works with Everything**: Compatible with Atuin, fzf, and standard history search
@@ -89,13 +91,16 @@ plugins=(... history-explorer)
    - Press `Ctrl+R` for incremental search, or
    - Use Atuin (`Ctrl+A`) if installed
 
-2. **Press `Ctrl+E`** when you've found the command you want to explore
+2. **Press `Ctrl+E`** to open the interactive explorer
 
-3. **View the context**: See commands that were run before and after
+3. **Navigate with arrow keys**:
+   - `↑` / `↓` to move through history
+   - Highlighted line shows your current selection
+   - Window automatically scrolls when you reach the edges
 
-4. **Select a command**: Type the offset number (e.g., `-2` for 2 commands before, `+1` for 1 after)
+4. **Select a command**: Press `Enter` to load it into your prompt
 
-5. **Run it**: Press Enter to execute the selected command
+5. **Cancel**: Press `ESC` or `q` to exit without selecting
 
 ### Example Session
 
@@ -103,21 +108,24 @@ plugins=(... history-explorer)
 $ docker  # Type and press ↑ to search
 docker-compose up  # Found it!
 
-# Press Ctrl+E
+# Press Ctrl+E - Interactive explorer opens
 ═══ History Context Explorer ═══
-Showing commands around: docker-compose up
-History entry: 1247
+Use ↑/↓ arrows to navigate, Enter to select, ESC to cancel
 
   [-5]  11:45:10  cd ~/projects/api
   [-4]  11:45:15  git pull
   [-3]  11:45:20  npm install
   [-2]  11:45:45  export DB_URL=postgresql://...
   [-1]  11:46:00  ./scripts/build.sh
-  [0]   11:46:30  docker-compose up         ← Current
+  [0]   11:46:30  docker-compose up         ← HIGHLIGHTED
   [+1]  11:47:05  curl localhost:8080/health
   [+2]  11:47:10  docker-compose logs app
   [+3]  11:47:25  git commit -m "fix"
   [+4]  11:47:30  git push
+
+Position: 1247 / 2000
+
+# Press ↑ twice to select export command, then Enter
   [+5]  11:47:35  cd ../frontend
 
 Select command (enter offset like -2, +3, or 0) or press Esc/q to cancel:
